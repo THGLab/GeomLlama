@@ -31,3 +31,10 @@ data/
 results/
 cache/
 figures/
+
+# per-checkpoint runs: keep the scripts, not their outputs
+runs/*/results/
+runs/*/cache/
+runs/*/figures/
+runs/*/logs/
+.ipynb_checkpoints/

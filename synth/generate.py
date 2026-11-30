@@ -97,6 +97,11 @@ def main():
     ap.add_argument('--smiles', action='append', help='a SMILES string (repeatable)')
     ap.add_argument('--from-smiles-file', action='store_true',
                     help=f'draw SMILES from {config.SMILES_PATH}')
+    ap.add_argument('--full', action='store_true',
+                    help='the whole pipeline input: every SMILES of the dataset, prompted '
+                         'exactly as published (no re-canonicalization), '
+                         f'{config.N_CONFORMERS_PER_SMILES} conformers each, written to the '
+                         "method's generations file")
     ap.add_argument('--limit', type=int, default=4, help='how many SMILES to use')
     ap.add_argument('--n', type=int, default=1, help='conformers per SMILES')
     ap.add_argument('--temperature', type=float, default=config.GEOM_TEMPERATURE)
@@ -112,6 +117,11 @@ def main():
 
     method = get_method(args.method)
     labels = {}
+    if args.full:
+        if not config.RUN:
+            raise SystemExit('--full would overwrite the published generations; set SYNTH_RUN')
+        args.from_smiles_file, args.limit, args.no_canonical = True, None, True
+        args.n, args.out = config.N_CONFORMERS_PER_SMILES, method['cache']
 
     if args.smiles:
         smiles_list = args.smiles
@@ -141,7 +151,9 @@ def main():
     from geomllama.prompts import make_inference_prompt
 
     fmt = get_format(method['format'])
-    model_path = f'{config.REPO}/{method["path"]}'
+    # A checkout-relative directory if it exists, otherwise a Hugging Face id.
+    local = f'{config.REPO}/{method["path"]}'
+    model_path = local if os.path.isdir(local) else method['path']
     prompts = [make_inference_prompt(s, method['format']) for s in smiles_list]
 
     print(f'method:  {method["name"]}  (format={method["format"]}, mode={method["mode"]})')

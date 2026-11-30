@@ -34,9 +34,23 @@ TAG = DATASET.split('_')[-1]          # 'ro4' | 'ro5' -- appears in the cache fi
 # Cached generations + the notebook's original xTB results (read-only inputs).
 RESULTS_DIR = f'{REPO}/results/{DATASET}'
 
+# A "run" re-generates the geometries of the SAME published SMILES with a different model
+# checkpoint. Everything a run writes (generations, caches, figures) goes under
+# runs/<run>/, so it can never overwrite or be mistaken for the published artifacts.
+#   SYNTH_RUN=zmat-drugs-large python -m synth.generate --full
+# Unset (the default) is the published pipeline.
+RUNS = {
+    'zmat-drugs-large': 'THGLab/Llama-3.1-8B-GeomLlama-zmat-Drugs-Large',
+}
+RUN = os.environ.get('SYNTH_RUN') or None
+if RUN and RUN not in RUNS:
+    raise ValueError(f'SYNTH_RUN must be one of {sorted(RUNS)}')
+OUT_ROOT = f'{REPO}/runs/{RUN}' if RUN else REPO
+
 # Where this pipeline writes. Per-dataset, so ro4 and ro5 never overwrite each other.
-CACHE_DIR = f'{REPO}/cache/{DATASET}'
-FIG_DIR = f'{REPO}/figures/{DATASET}'
+CACHE_DIR = f'{OUT_ROOT}/cache/{DATASET}'
+FIG_DIR = f'{OUT_ROOT}/figures/{DATASET}'
+PUBLISHED_CACHE_DIR = f'{REPO}/cache/{DATASET}'
 
 SMILES_PATH = f'{RESULTS_DIR}/ro5_smiles.json'  # notebook hardcodes this name for both runs
 
@@ -57,9 +71,11 @@ METHODS = [
      # The published GEOM hybrid ori_fh model. Override with a local path
      # (e.g. a freshly merged models/8b_hybrid/4e_fh/outputs/merged) if you
      # retrain; any vLLM-loadable path or HF id works.
-     'path': os.environ.get('GEOMLLAMA_MODEL', 'THGLab/Llama-3.1-8B-GeomLlama-zmatrix'),
+     'path': RUNS[RUN] if RUN else os.environ.get('GEOMLLAMA_MODEL',
+                                                  'THGLab/Llama-3.1-8B-GeomLlama-zmatrix'),
      'format': 'ori_fh', 'mode': 'free', 'color': '#4682B4',
-     'cache': f'{RESULTS_DIR}/ori_fh_8b_4e_{TAG}_free_T1.json'},
+     'cache': (f'{OUT_ROOT}/results/{DATASET}/generations_z-matrix.json' if RUN
+               else f'{RESULTS_DIR}/ori_fh_8b_4e_{TAG}_free_T1.json')},
 ]
 
 # RDKit ETKDGv3 is the reference baseline. Set to False to plot the model alone.
@@ -170,3 +186,34 @@ def plot_order():
     if INCLUDE_RDKIT:
         names.append(RDKIT_NAME)
     return names
+
+
+# --- UMA (synth.uma_stage) -------------------------------------------------------
+# Meta's UMA machine-learned potential, OMol25 task (wB97M-V/def2-TZVPD reference data),
+# as a fast stand-in for a DFT relaxation.
+UMA_MODEL = os.environ.get('SYNTH_UMA_MODEL', 'uma-s-1p2p1')
+UMA_TASK = 'omol'
+UMA_FMAX = 0.05                 # eV/A max force; comparable to xtb --opt normal (1e-3 Eh/a0)
+UMA_MAX_STEPS = XTB_MAX_ITER    # same step cap as the xTB stage
+# fairchem's "default" preset is a reduced-precision MD fast path; relaxations of many
+# different molecules want plain FP32 and no per-composition compilation.
+UMA_INFERENCE = 'high-precision'
+UMA_WORKERS = int(os.environ.get('SYNTH_UMA_WORKERS', 4))   # model copies sharing one GPU
+
+# --- which optimizer the figures are built from --------------------------------------
+# 'xtb' is the published pipeline and the default; nothing about it changes.
+# 'uma' reads cache/<dataset>/uma_<name>.pkl (python -m synth.uma_stage) and writes its
+# figures to figures/<dataset>_uma/, so the two can never overwrite each other.
+#   SYNTH_OPTIMIZER=uma python -m synth.plots
+OPTIMIZER = os.environ.get('SYNTH_OPTIMIZER', 'xtb').lower()
+OPTIMIZER_LABELS = {'xtb': 'xTB', 'uma': 'UMA'}
+if OPTIMIZER not in OPTIMIZER_LABELS:
+    raise ValueError(f'SYNTH_OPTIMIZER must be one of {sorted(OPTIMIZER_LABELS)}')
+OPTIMIZER_LABEL = OPTIMIZER_LABELS[OPTIMIZER]
+if OPTIMIZER != 'xtb':
+    FIG_DIR = f'{OUT_ROOT}/figures/{DATASET}_{OPTIMIZER}'
+
+
+def opt_cache_path(name, optimizer=None):
+    """Cache file holding one method's relaxations for the given optimizer."""
+    return f'{CACHE_DIR}/{optimizer or OPTIMIZER}_{name}.pkl'

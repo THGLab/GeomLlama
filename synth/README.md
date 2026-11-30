@@ -89,6 +89,48 @@ Each stage caches; stage 3 is all you need to rebuild the paper's figures.
 > `XTB_ACCURACY` or `CLASH_THRESHOLD` does **not** invalidate `cache/<dataset>/xtb_*.pkl`. Re-run
 > with `--force` after any such edit, or you will plot a stale pickle under a new label.
 
+## UMA relaxation (not in the paper)
+
+An alternative stage 2 that relaxes the same structures with Meta's UMA potential
+(`uma-s-1p2p1`, OMol25 task; needs `fairchem-core` and access to the gated UMA weights) instead
+of GFN2-xTB. It never touches the xTB caches or the published figures.
+
+```bash
+python -m synth.uma_stage --all                    # GPU; -> cache/<dataset>/uma_<name>.pkl
+SYNTH_OPTIMIZER=uma python -m synth.plots          # -> figures/<dataset>_uma/combined_panel.png
+python -m synth.complexity_plot                    # -> figures/<dataset>_uma/complexity_*.png
+```
+
+Differences from the xTB stage, all deliberate:
+
+- **Charge and spin.** UMA is given each molecule's net charge and spin multiplicity from its
+  SMILES. The xTB stage ran everything neutral.
+- **Atom-mismatched structures are not relaxed.** They are not the intended molecule, so they
+  appear only in the atom-mismatch bar. The published xTB figure *does* score them (76 of the 84
+  Ro4 mismatches are in its histograms); that is unchanged.
+- **Convergence** is a max-force threshold (0.05 eV/A) under ASE LBFGS, capped at 250 steps.
+
+On the published molecules (best-of-10 selection, mismatches excluded):
+
+| | Ro4 | Ro5 |
+|---|---|---|
+| z-matrix median RMSD (pre->post UMA) | 0.2166 A | 0.2717 A |
+| rdkit median RMSD | 0.3118 A | 0.3393 A |
+| z-matrix median energy drop | 0.0166 Ha | 0.0314 Ha |
+| rdkit median energy drop | 0.0628 Ha | 0.0810 Ha |
+
+`synth.complexity_plot` bins the molecules by heavy-atom count, ring count and Bertz complexity
+and plots mean RMSD (+- standard error) and the wrong-atom-count fraction per bin.
+
+### Runs: the same SMILES with another checkpoint
+
+`SYNTH_RUN=<name>` (names and models are listed in `config.RUNS`) regenerates the geometries of
+the published SMILES with a different model and writes everything under `runs/<name>/`, so a run
+can never overwrite or be mistaken for the published artifacts. `runs/zmat-drugs-large/run.sh`
+is the whole procedure for `THGLab/Llama-3.1-8B-GeomLlama-zmat-Drugs-Large`: generation
+(`python -m synth.generate --full`), UMA relaxation, and both figures, for Ro4 and Ro5. RDKit's
+geometries depend only on the SMILES, so a run reuses the published RDKit relaxations.
+
 ## Caveats a reader will otherwise find on their own
 
 - **The Ro4 set is prompt-conditioned, not Ro4-filtered.** Only the prompt changed between the two

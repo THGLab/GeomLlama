@@ -27,6 +27,9 @@ from rdkit.Geometry import Point3D  # noqa: E402
 from . import chem, config  # noqa: E402
 from .xtb_stage import xtb_cache_path  # noqa: E402
 
+# Which optimizer's results are plotted. 'xtb' (default) is the published pipeline.
+OPT, OPT_LABEL = config.OPTIMIZER, config.OPTIMIZER_LABEL
+
 plt.rcParams.update({
     'figure.dpi': 150,
     'axes.spines.top': False,     # recessive axes: the data is the ink
@@ -56,14 +59,17 @@ def load_entries(name, source='published'):
     """
     paths = {'published': xtb_cache_path(name),
              'notebook': f'{config.RESULTS_DIR}/full_results_{name}.pkl'}
+    if config.OPTIMIZER != 'xtb':
+        # A non-xTB optimizer has exactly one source: its own stage's cache.
+        paths = {'published': config.opt_cache_path(name)}
     if source not in paths:
         raise ValueError(f'unknown source {source!r}; choose from {sorted(paths)}')
 
     path = paths[source]
     if not os.path.exists(path):
         raise FileNotFoundError(
-            f'no {source!r} xTB results for {name!r} at:\n  {path}\n'
-            f'Run:  python -m synth.xtb_stage --method {name}\n'
+            f'no {source!r} {OPT_LABEL} results for {name!r} at:\n  {path}\n'
+            f'Run:  python -m synth.{OPT}_stage --method {name}\n'
             f'(Not falling back to another source -- that would mix provenances silently.)')
     with open(path, 'rb') as f:
         entries = pickle.load(f)
@@ -105,9 +111,12 @@ def stats_frame(entries, name):
     """Per-molecule metrics + the validity counters that drive the overflow bars."""
     rows = []
     for e in entries:
-        x = e.get('xtb', {}) or {}
+        x = e.get(OPT, {}) or {}
+        # Only the published xTB figure scores structures whose atoms do not match the SMILES.
+        if OPT != 'xtb' and not chem.matching_num_atoms(e)[0]:
+            x = {}
         row = {'smiles': e['smiles'], 'parse_ok': e.get('parse_ok', False),
-               'xtb_ok': bool(x.get('ok'))}
+               f'{OPT}_ok': bool(x.get('ok'))}
         if x.get('ok'):
             row.update(
                 rmsd=best_rmsd(e['smiles'], x['positions_init'], x['positions_final']),
@@ -116,7 +125,7 @@ def stats_frame(entries, name):
         rows.append(row)
 
     df = pd.DataFrame(rows)
-    valid = df[df['xtb_ok']]
+    valid = df[df[f'{OPT}_ok']]
 
     # invalid  = no successful xTB run (parse failure, or xTB errored/timed out)
     # mismatch = parse-ok but atom count != SMILES. xTB happily optimizes these, so they
@@ -128,9 +137,9 @@ def stats_frame(entries, name):
     print(f'\n=== {name} ===')
     print(f'  selected:      {len(df)}')
     print(f'  parse OK:      {int(df["parse_ok"].sum())} ({100 * df["parse_ok"].mean():.1f}%)')
-    print(f'  xTB ran:       {len(valid)} ({100 * len(valid) / max(len(df), 1):.1f}%)')
+    print(f'  {OPT_LABEL} ran:       {len(valid)} ({100 * len(valid) / max(len(df), 1):.1f}%)')
     if len(valid):
-        print(f'  xTB converged: {int(valid["converged"].sum())} '
+        print(f'  {OPT_LABEL} converged: {int(valid["converged"].sum())} '
               f'({100 * valid["converged"].mean():.1f}%)')
         print(f'  median RMSD:   {valid["rmsd"].median():.4f} A')
         print(f'  median E drop: {valid["energy_drop"].median():.4f} Hartree')
@@ -139,7 +148,8 @@ def stats_frame(entries, name):
     os.makedirs(config.FIG_DIR, exist_ok=True)
     df.to_csv(f'{config.FIG_DIR}/metrics_{name}.csv', index=False)
     return {'valid': valid, 'total': len(df),
-            'invalid': len(df) - len(valid), 'mismatch': mismatch}
+            'invalid': len(df) - len(valid) - (mismatch if OPT != 'xtb' else 0),
+            'mismatch': mismatch}
 
 
 # --------------------------------------------------------------------------- figures
@@ -214,7 +224,11 @@ def plot_combined(stats, fname='combined_panel'):
     (ax_rmsd, ax_fail), (ax_edrop, ax_corr) = axes
 
     # --- top-right: failure modes ------------------------------------------------
-    cats = [('no\nxTB', 'invalid'), ('atom\nmismatch', 'mismatch')]
+    cats = [(f'no\n{OPT_LABEL}', 'invalid'), ('atom\nmismatch', 'mismatch')]
+    # Drop the "no <optimizer>" column when the optimizer processed every structure of
+    # every method (true for UMA; never true for the published xTB runs).
+    if not any(stats[n]['invalid'] for n in names):
+        cats = cats[1:]
     nb = len(names)
     bw = 0.8 / max(nb, 1)
     for ci, (_, key) in enumerate(cats):
@@ -233,7 +247,10 @@ def plot_combined(stats, fname='combined_panel'):
     ax_fail.set_ylabel('Fraction of generations', fontsize=PANEL_LABEL_FS)
     ax_fail.tick_params(labelsize=PANEL_TICK_FS)
     ax_fail.grid(axis='x', visible=False)
-    ax_fail.margins(y=0.18)
+    if OPT == 'xtb':
+        ax_fail.margins(y=0.18)     # published figure: autoscaled
+    else:
+        ax_fail.set_ylim(0, 1.0)    # absolute scale
 
     # --- top-left: RMSD ----------------------------------------------------------
     _hist_panel(ax_rmsd, stats, names, 'rmsd', 'RMSD pre -> post opt (A)', legend=True)
@@ -289,6 +306,22 @@ def write_provenance(sources, stats):
                                                if len(s['valid']) else None)}
                     for n, s in stats.items()},
     }
+    if OPT != 'xtb':
+        # Not the published pipeline: say so, and record this optimizer's settings instead.
+        prov['optimizer'] = OPT
+        prov['reproduces_published_paper'] = False
+        del prov['xtb']
+        prov['results'] = {n: {(f'no_{OPT}' if k == 'no_xtb' else k): v for k, v in r.items()}
+                           for n, r in prov['results'].items()}
+        if OPT == 'uma':
+            prov['uma'] = {'model': config.UMA_MODEL, 'task': config.UMA_TASK,
+                           'inference_settings': config.UMA_INFERENCE,
+                           'fmax_eV_per_A': config.UMA_FMAX, 'max_steps': config.UMA_MAX_STEPS,
+                           'input_geometries': (
+                               f'generated by {config.RUNS[config.RUN]} (run {config.RUN}); '
+                               'rdkit identical to the published xTB cache' if config.RUN
+                               else 'identical to the published xTB caches'),
+                           'clash_threshold': config.CLASH_THRESHOLD}
     out = f'{config.FIG_DIR}/provenance.json'
     with open(out, 'w') as f:
         json.dump(prov, f, indent=2)
@@ -304,7 +337,7 @@ def main():
     args = ap.parse_args()
 
     os.makedirs(config.FIG_DIR, exist_ok=True)
-    print(f'reading xTB results (source={args.source})')
+    print(f'reading {OPT_LABEL} results (source={args.source})')
     print(f'writing figures -> {config.FIG_DIR}')
     print(f'conformer selection: {config.CONFORMER_SELECTION}')
     if config.CONFORMER_SELECTION != config.PUBLISHED_SELECTION:
@@ -323,7 +356,7 @@ def main():
         st = stats[name]
         tot = max(st['total'], 1)
         print(f'  {name:20s} valid={len(st["valid"])}/{st["total"]}  '
-              f'no-xTB={st["invalid"]} ({100 * st["invalid"] / tot:.0f}%)  '
+              f'no-{OPT_LABEL}={st["invalid"]} ({100 * st["invalid"] / tot:.0f}%)  '
               f'atom-mismatch={st["mismatch"]} ({100 * st["mismatch"] / tot:.0f}%)')
 
     print('\n=== figures ===')
