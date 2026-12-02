@@ -154,15 +154,17 @@ def main():
     # A checkout-relative directory if it exists, otherwise a Hugging Face id.
     local = f'{config.REPO}/{method["path"]}'
     model_path = local if os.path.isdir(local) else method['path']
+    # The pinned commit belongs to the default model only, not to an override or local dir.
+    revision = method.get('revision') if model_path == config.DEFAULT_MODEL else None
     prompts = [make_inference_prompt(s, method['format']) for s in smiles_list]
 
     print(f'method:  {method["name"]}  (format={method["format"]}, mode={method["mode"]})')
-    print(f'model:   {model_path}')
+    print(f'model:   {model_path}' + (f'  @ {revision}' if revision else ''))
     print(f'SMILES:  {len(smiles_list)}   conformers each: {args.n}')
     print(f'sampling: T={args.temperature}, top_p={args.top_p}\n')
 
     engine = InferenceEngine(model_path, tensor_parallel_size=1, data_parallel_size=1,
-                             gpu_memory_utilization=args.gpu_mem)
+                             gpu_memory_utilization=args.gpu_mem, revision=revision)
     results = engine.generate(prompts, max_new_tokens=args.max_new_tokens,
                               temperature=args.temperature, top_p=args.top_p, n=args.n)
 

@@ -7,7 +7,7 @@ Generate Structures?"* (Cavanagh, Arnold, Alteri, Gritsevskiy, Head-Gordon; arXi
 
 | | arXiv v1 | now |
 |---|---|---|
-| geometry model | `THGLab/Llama-3.1-8B-GeomLlama-zmatrix` (GEOM hybrid) | `THGLab/Llama-3.1-8B-GeomLlama-zmat-Drugs-Large` |
+| geometry model | `THGLab/Llama-3.1-8B-GeomLlama-zmatrix` (GEOM hybrid) | `THGLab/Llama-3.1-8B-GeomLlama-zmat-Drugs-Large`, pinned to commit `0db4f9a9` (`config.DEFAULT_MODEL_REVISION`) |
 | relaxation | GFN2-xTB, everything neutral | UMA (`uma-s-1p2p1`, OMol25 task), real charge and spin |
 | RMSD | Kabsch + graph-symmetry search | plain all-atom Kabsch |
 

@@ -5,6 +5,7 @@ Code and data for (https://arxiv.org/abs/2607.13350)
 **Models on HuggingFace:**
 - [THGLab/Llama-3.1-8B-GeomLlama-zmatrix](https://huggingface.co/THGLab/Llama-3.1-8B-GeomLlama-zmatrix) (Z-matrix / Fenske-Hall format)
 - [THGLab/Llama-3.1-8B-GeomLlama-xyz](https://huggingface.co/THGLab/Llama-3.1-8B-GeomLlama-xyz) (Cartesian XYZ format)
+- [THGLab/Llama-3.1-8B-GeomLlama-zmat-Drugs-Large](https://huggingface.co/THGLab/Llama-3.1-8B-GeomLlama-zmat-Drugs-Large) (Z-matrix / Fenske-Hall format, trained on GEOM-Drugs; used for the drug-like-molecule figures in `synth/`)
 
 ## Quickstart
 
@@ -273,13 +274,15 @@ Default sampling parameters: `temperature=1.0`, `top_p=0.95`.
 
 **Rebuilding figures from cached data**:
 ```bash
-python download_data.py --results  # downloads cached results + xTB pickles
-python -m synth.plots              # generates figures/1k_smiles_ro4/combined_panel.png
+python -m synth.plots              # generates figures/1k_smiles_ro4_uma/combined_panel.png
 SYNTH_DATASET=1k_smiles_ro5 python -m synth.plots  # Ro5 variant
+python -m synth.complexity_plot     # generates figures/1k_smiles_ro4_uma/complexity_combined.png
 python -m synth.property_compare   # generates figures/property_comparison_3way.png
 ```
 
-See `synth/README.md` for the full 4-stage pipeline (SMILES generation, geometry generation, xTB optimization, plotting).
+The generations and UMA relaxations these read are tracked in this repository (`results/1k_smiles_*`, `cache/1k_smiles_*`).
+
+See `synth/README.md` for the full 4-stage pipeline (SMILES generation, geometry generation with the GEOM-Drugs model, UMA relaxation, plotting).
 
 ### Language Modeling Benchmarks
 

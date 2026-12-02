@@ -366,13 +366,14 @@ class InferenceEngine:
         trust_remote_code: Whether to trust remote code (e.g., for Qwen).
         dtype: Model dtype. Default "auto".
         max_model_len: Maximum model context length. None = use model default.
+        revision: Hugging Face commit (or branch/tag) of the model and tokenizer. None = latest.
         gpu_memory_utilization: Fraction of GPU memory to use (0-1).
     """
 
     def __init__(self, model_path, tensor_parallel_size=None,
                  data_parallel_size=1, trust_remote_code=False, dtype="auto",
                  max_model_len=None, gpu_memory_utilization=0.90,
-                 quantization=None):
+                 quantization=None, revision=None):
         self.model_path = model_path
         self._data_parallel_size = data_parallel_size
 
@@ -391,6 +392,8 @@ class InferenceEngine:
             )
             if quantization is not None:
                 self._model_kwargs["quantization"] = quantization
+            if revision is not None:   # pin a Hugging Face commit, weights and tokenizer
+                self._model_kwargs.update(revision=revision, tokenizer_revision=revision)
             # Honor opt-in eager mode on the data-parallel path too (each DP
             # worker LLM gets these kwargs). Previously only the dp==1 branch
             # read this, so dp>1 silently ran torch.compile + CUDA-graph capture.
@@ -434,6 +437,8 @@ class InferenceEngine:
             )
             if quantization is not None:
                 kwargs["quantization"] = quantization
+            if revision is not None:
+                kwargs.update(revision=revision, tokenizer_revision=revision)
             # Opt-in eager mode: skips torch.compile + CUDA-graph capture, which
             # dominates engine-init time. Useful for short-lived benchmark loads
             # where peak decode throughput is not the bottleneck.

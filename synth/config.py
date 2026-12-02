@@ -41,6 +41,9 @@ RESULTS_DIR = f'{REPO}/results/{DATASET}'
 # Unset (the default) reads the artifacts of record. Those were produced by the
 # zmat-drugs-large run and then moved to the top level.
 DEFAULT_MODEL = 'THGLab/Llama-3.1-8B-GeomLlama-zmat-Drugs-Large'
+# The Hugging Face commit that generated the artifacts of record (2026-11-29). Pinned so a
+# later push to the model repo cannot silently change what a run generates with.
+DEFAULT_MODEL_REVISION = '0db4f9a9d6d988c8d026e977f8b2fa829987ef90'
 RUNS = {
     'zmat-drugs-large': DEFAULT_MODEL,
 }
@@ -74,6 +77,7 @@ METHODS = [
      # THGLab/Llama-3.1-8B-GeomLlama-zmatrix). Override with any vLLM-loadable path or
      # HF id.
      'path': RUNS[RUN] if RUN else os.environ.get('GEOMLLAMA_MODEL', DEFAULT_MODEL),
+     'revision': DEFAULT_MODEL_REVISION,   # applied only when 'path' is DEFAULT_MODEL
      'format': 'ori_fh', 'mode': 'free', 'color': '#4682B4',
      'cache': f'{OUT_ROOT}/results/{DATASET}/generations_z-matrix.json'},
 ]
