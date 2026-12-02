@@ -90,13 +90,11 @@ def _worker(job):
 
 def load_inputs(name):
     """The structures to relax, in the entry schema {smiles, raw_text, coords, parse_ok}."""
-    published = f'{config.PUBLISHED_CACHE_DIR}/xtb_{name}.pkl'
-    if not config.RUN or name == config.RDKIT_NAME:
-        # The published selection. RDKit's geometries depend only on the SMILES, which a run
-        # shares with the published set, so a run reuses them too.
-        with open(published, 'rb') as f:
+    if name == config.RDKIT_NAME:
+        # RDKit's geometries depend only on the SMILES: always the ones the xTB stage built.
+        with open(f'{config.PUBLISHED_CACHE_DIR}/xtb_{name}.pkl', 'rb') as f:
             return pickle.load(f)
-    # A run: this checkpoint's own generations, selected by the same rule as the paper.
+    # The model's generations, one conformer per SMILES by config.CONFORMER_SELECTION.
     from .xtb_stage import load_selected
     return load_selected(next(m for m in config.METHODS if m['name'] == name))
 

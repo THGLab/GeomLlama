@@ -28,6 +28,8 @@ dataset_prepared/
 .DS_Store
 
 data/
+# Ignored by default; the synth artifacts of record (results/1k_smiles_*, cache/1k_smiles_*,
+# figures/1k_smiles_*_uma) are tracked and were added with `git add -f`.
 results/
 cache/
 figures/

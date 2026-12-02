@@ -54,22 +54,15 @@ SFT_KEEP = {
     "roundto3_xyz.jsonl",  # Table 1 (rounded Cartesian)
 }
 
-# Figure 3 inputs.
-#   --source published (the default): cache/<dataset>/xtb_<name>.pkl, the
-#       artifact of record -- this is what reproduces the paper's figure.
-#   --source notebook (cross-check):  full_results_<name>.pkl, from the original
-#       notebook. Only the plotted methods exist here; plots.py reads
-#       full_results_<name>.pkl for each entry in config.METHODS, plus rdkit.
-# Left out: full_results_templated_z-matrix.pkl (template_fh is commented out of
-# METHODS, so nothing reads it), the specialized_heavy run, stale PNGs, metrics
-# CSVs, and correction/.
+# synth figure inputs (also committed to git; shipped here so the archive is complete).
+# plots.py reads cache/<dataset>/uma_<name>.pkl; uma_stage builds those from
+# generations_z-matrix.json and the RDKit geometries in xtb_rdkit.pkl.
 SMILEY_KEEP = {
     "ro5_smiles.json",
-    "xtb_rdkit.pkl", "xtb_z-matrix.pkl",
-    "full_results_rdkit.pkl", "full_results_z-matrix.pkl",
-} | {
-    f"ori_fh_8b_4e_{tag}_free_T1{suf}.json"
-    for tag in ("ro4", "ro5") for suf in ("", "_raw")
+    "generations_z-matrix.json",          # GEOM-Drugs-Large model, 10 per SMILES
+    "uma_rdkit.pkl", "uma_z-matrix.pkl",  # what synth.plots reads
+    "xtb_rdkit.pkl",                      # RDKit input geometries (and their xTB results)
+    "full_results_rdkit.pkl",
 }
 
 

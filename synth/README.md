@@ -1,140 +1,99 @@
-# `synth/` — SmileyLlama -> geometry -> xTB
+# `synth/` — SmileyLlama -> geometry -> UMA
 
-Produces the drug-like-molecule figures of **arXiv:2607.13350v1**
-*(Cavanagh, Arnold, Alteri, Gritsevskiy, Head-Gordon — "How Well Can Frontier Large Language
-Models Generate Structures?")*.
+Produces the drug-like-molecule figures of *"How Well Can Frontier Large Language Models
+Generate Structures?"* (Cavanagh, Arnold, Alteri, Gritsevskiy, Head-Gordon; arXiv:2607.13350).
 
-| Paper figure | Command | Output |
+**This is the pipeline for the revised paper, not for arXiv v1.** Three things changed:
+
+| | arXiv v1 | now |
 |---|---|---|
-| **Fig 3(b,c,d)** — Ro4 panel | `python -m synth.plots` | `figures/1k_smiles_ro4/combined_panel.png` |
-| Ro5 counterpart | `SYNTH_DATASET=1k_smiles_ro5 python -m synth.plots` | `figures/1k_smiles_ro5/combined_panel.png` |
-| **Supplementary S3** — property distributions | `python -m synth.property_compare` | `figures/property_comparison_3way.png` |
+| geometry model | `THGLab/Llama-3.1-8B-GeomLlama-zmatrix` (GEOM hybrid) | `THGLab/Llama-3.1-8B-GeomLlama-zmat-Drugs-Large` |
+| relaxation | GFN2-xTB, everything neutral | UMA (`uma-s-1p2p1`, OMol25 task), real charge and spin |
+| RMSD | Kabsch + graph-symmetry search | plain all-atom Kabsch |
 
-```bash
-python -m synth.plots                                 # Fig 3, from cached results (seconds)
-SYNTH_DATASET=1k_smiles_ro5 python -m synth.plots     # Ro5 panel
-python -m synth.property_compare                      # Supp S3 (~2 min, no GPU)
-```
+The v1 code and its documentation are at commit `fb94dcf`. The v1 generations and xTB caches are
+not in this tree.
 
-Everything editable is in `synth/config.py`.
-
-## The published numbers, and how to not break them
-
-**The paper is published. These numbers are frozen.** The pipeline reproduces the published
-figures **byte-for-byte**; if a change moves any of them, the change is wrong.
-
-| | Ro4 (Fig 3) | Ro5 |
+| Figure | Command | Output |
 |---|---|---|
-| z-matrix median RMSD (pre->post opt) | **0.5085 A** | 0.6419 A |
-| rdkit median RMSD | 0.7152 A | 0.8664 A |
-| z-matrix median energy drop | 0.0165 Ha | 0.0296 Ha |
-| rdkit median energy drop | 0.0593 Ha | 0.0767 Ha |
-| **z-matrix atom mismatch** | **84/1000 = 8.4%** | **101/1000 = 10.1%** |
-| z-matrix no-xTB | 18 (1.8%) | 40 (4.0%) |
+| Ro4 panel | `python -m synth.plots` | `figures/1k_smiles_ro4_uma/combined_panel.png` |
+| Ro5 panel | `SYNTH_DATASET=1k_smiles_ro5 python -m synth.plots` | `figures/1k_smiles_ro5_uma/combined_panel.png` |
+| Complexity (Ro4 / Ro5) | `python -m synth.complexity_plot` | `figures/<dataset>_uma/complexity_combined.png` |
+| Property distributions | `python -m synth.property_compare` | `figures/property_comparison_3way.png` |
 
-These match the paper: *"GeomLlama has ~8.4% validity failures"*, *"84 of the 1000
-Rule-of-Four molecules fail to generate a valid Z-matrix ... due to a wrong atom count"*, and
-*"atom mismatches are only 10%"* for Ro5.
+All of these run in seconds from the shipped caches, with no GPU. Everything editable is in
+`synth/config.py`.
 
-Reproducing them depends on exactly two settings, both defaults:
+## The numbers
 
-- **`CONFORMER_SELECTION = 'best_effort'`** — the published rule. Anything else is a different,
-  unpublished claim (`'first'` gives 19.9% for Ro4, not 8.4%). `plots.py` prints a warning if you
-  drift off it, and writes the rule into `figures/<dataset>/provenance.json`.
-- **`--source published`** — reads `cache/<dataset>/xtb_*.pkl`, the artifacts of record.
-
-### What `best_effort` means
-
-Per molecule, out of the `N_CONFORMERS_PER_SMILES = 10` generations:
-
-1. the first conformer that is **atom-matched and clash-free**;
-2. else the **last atom-matched** one (they all clash);
-3. else the 10th — nothing matched, so this molecule counts as the atom mismatch.
-
-So the mismatch bar means **the model never once built the right molecule in 10 tries**, not
-"the first try was wrong". RDKit gets **one** conformer (ETKDGv3, seed 42) and is 0% mismatch
-*by construction* — it builds coordinates from the molecular graph, so it cannot emit the wrong
-atoms. Giving RDKit 10 conformers would change nothing: it satisfies rule 1 on conformer 0 in
-1000/1000 cases.
-
-## Cache vs. regenerate
-
-Two tracks. They must never be confused for one another.
-
-**The cache is the artifact of record.** The published molecules cannot be regenerated:
-SmileyLlama and the geometry model both sample at `T=1.0` with **no seed anywhere** in the
-sampling path (`top_p=1.0` for SMILES, hardcoded at the notebook's call site), and the model
-revision is unpinned. Re-running inference yields a *different, statistically equivalent* 1000
-molecules — never the paper's. So `cache/` + `results/` are the only things that reproduce the
-figures, and regeneration writes elsewhere and is labelled a fresh sample.
-
-**Sources are explicit and never substituted.** `--source` is `published` or `notebook`; a missing
-source is an error. The old `auto` mode silently preferred our cache and fell back to the
-notebook's pickle — which is how the published panels came to source `z-matrix` from this
-pipeline and `rdkit` from the notebook, two provenances in one figure with nothing recording it.
-Both now come from `cache/`, verified identical to the notebook's (median RMSD 0.7152, dE 0.0593,
-identical input coordinates on 1000/1000 molecules).
-
-## Stages
-
-| Stage | Command | Cost |
-|---|---|---|
-| 1. geometry generation | `python -m synth.generate --method z-matrix` | GPU, ~1 h |
-| 2. xTB | `python -m synth.xtb_stage --all` | CPU, minutes on 64 cores |
-| 3. figures | `python -m synth.plots` | seconds |
-
-Each stage caches; stage 3 is all you need to rebuild the paper's figures.
-
-> **Cache invalidation is `os.path.exists` only.** Editing `CONFORMER_SELECTION`, `XTB_MAX_ITER`,
-> `XTB_ACCURACY` or `CLASH_THRESHOLD` does **not** invalidate `cache/<dataset>/xtb_*.pkl`. Re-run
-> with `--force` after any such edit, or you will plot a stale pickle under a new label.
-
-## UMA relaxation (not in the paper)
-
-An alternative stage 2 that relaxes the same structures with Meta's UMA potential
-(`uma-s-1p2p1`, OMol25 task; needs `fairchem-core` and access to the gated UMA weights) instead
-of GFN2-xTB. It never touches the xTB caches or the published figures.
-
-```bash
-python -m synth.uma_stage --all                    # GPU; -> cache/<dataset>/uma_<name>.pkl
-SYNTH_OPTIMIZER=uma python -m synth.plots          # -> figures/<dataset>_uma/combined_panel.png
-python -m synth.complexity_plot                    # -> figures/<dataset>_uma/complexity_*.png
-```
-
-Differences from the xTB stage, all deliberate:
-
-- **Charge and spin.** UMA is given each molecule's net charge and spin multiplicity from its
-  SMILES. The xTB stage ran everything neutral.
-- **Atom-mismatched structures are not relaxed.** They are not the intended molecule, so they
-  appear only in the atom-mismatch bar. The published xTB figure *does* score them (76 of the 84
-  Ro4 mismatches are in its histograms); that is unchanged.
-- **Convergence** is a max-force threshold (0.05 eV/A) under ASE LBFGS, capped at 250 steps.
-- **RMSD** is a plain all-atom Kabsch RMSD. The xTB figure's symmetry-aware RMSD assumes RDKit's
-  atom order, which the generated Z-matrix structures do not have; the medians agree to 4 decimals.
-- **Failure columns.** "Invalid Syntax" (the output did not parse into a molecule), "No UMA" (UMA
-  failed on a well-formed structure; never seen so far) and "Atom Mismatch" are counted separately.
-
-On the published molecules (best-of-10 selection, mismatches excluded):
+From `results/<dataset>/generations_z-matrix.json` and `cache/<dataset>/uma_*.pkl`, which are
+committed to this repository:
 
 | | Ro4 | Ro5 |
 |---|---|---|
-| z-matrix median RMSD (pre->post UMA) | 0.2166 A | 0.2717 A |
+| z-matrix atom mismatch | 152/1000 = 15.2% | 221/1000 = 22.1% |
+| z-matrix invalid syntax | 0 | 4/1000 = 0.4% |
+| z-matrix relaxed / converged | 848 / 828 | 775 / 744 |
+| z-matrix median RMSD (pre->post UMA) | 0.2258 A | 0.3232 A |
 | rdkit median RMSD | 0.3118 A | 0.3393 A |
-| z-matrix median energy drop | 0.0166 Ha | 0.0314 Ha |
+| z-matrix median energy drop | 0.0187 Ha | 0.0396 Ha |
 | rdkit median energy drop | 0.0628 Ha | 0.0810 Ha |
+
+How they are defined:
+
+- **Conformer selection** is `CONFORMER_SELECTION = 'best_effort'`, as in v1. Per molecule, out of
+  the `N_CONFORMERS_PER_SMILES = 10` generations: the first that is atom-matched and clash-free;
+  else the last atom-matched one; else the 10th. So "atom mismatch" means **the model never built
+  the right atoms in 10 tries**. RDKit gets one conformer (ETKDGv3, seed 42) and cannot mismatch.
+- **Atom match is a formula check** (element counts against the SMILES). Connectivity and
+  stereochemistry are not checked, so a wrong isomer counts as matched.
+- **Atom-mismatched structures are not relaxed or scored.** (The v1 xTB figure did score them.)
+- **Invalid syntax** = the selected output did not parse into a molecule. A separate "No UMA"
+  category exists for structures UMA itself fails on; it is empty and therefore not drawn.
+- **Charge and spin** are taken from each SMILES and passed to UMA.
+- **Convergence** is a max-force threshold (0.05 eV/A) under ASE LBFGS, capped at 250 steps.
+- **RMSD** is a plain all-atom Kabsch RMSD between the generated and the relaxed geometry. A
+  graph-symmetry search needs RDKit's atom order, which Z-matrix output does not have.
 
 `synth.complexity_plot` bins the molecules by heavy-atom count, ring count and Bertz complexity
 and plots mean RMSD (+- standard error) and the wrong-atom-count fraction per bin. Heavy atoms and
 Bertz complexity are binned into quintiles of the dataset (equal values share a bin).
 
-### Runs: the same SMILES with another checkpoint
+## Cache vs. regenerate
+
+Two tracks. They must never be confused for one another.
+
+**The cache is the artifact of record.** The plotted molecules cannot be regenerated:
+SmileyLlama and the geometry model both sample at `T=1.0` with **no seed anywhere** in the
+sampling path. Re-running inference yields a *different, statistically equivalent* set. So
+`results/` + `cache/` are the only things that reproduce the figures; regeneration writes under
+`runs/<name>/` (see below) and is a fresh sample.
+
+## Stages
+
+| Stage | Command | Cost |
+|---|---|---|
+| 1. geometry generation | `SYNTH_RUN=<name> python -m synth.generate --full` | GPU, ~20 min per dataset (vLLM) |
+| 2. UMA relaxation | `python -m synth.uma_stage --all` | GPU, ~30-50 min per dataset |
+| 3. figures | `python -m synth.plots`, `python -m synth.complexity_plot` | seconds |
+
+Stage 2 needs `fairchem-core` and access to the gated UMA weights. Each stage caches; stage 3 is
+all you need to rebuild the figures.
+
+> **Cache invalidation is `os.path.exists` only.** Editing `CONFORMER_SELECTION` or the UMA
+> settings does **not** invalidate `cache/<dataset>/uma_*.pkl`. Re-run with `--force`.
+
+`SYNTH_OPTIMIZER=xtb` selects the v1 xTB path (`synth.xtb_stage`, then `synth.plots`). Its
+z-matrix cache is no longer shipped; the stage rebuilds one from the current generations.
+
+### Runs: regenerating, or another checkpoint
 
 `SYNTH_RUN=<name>` (names and models are listed in `config.RUNS`) regenerates the geometries of
-the published SMILES with a different model and writes everything under `runs/<name>/`, so a run
-can never overwrite or be mistaken for the published artifacts. `runs/zmat-drugs-large/run.sh`
-is the whole procedure for `THGLab/Llama-3.1-8B-GeomLlama-zmat-Drugs-Large`: generation
-(`python -m synth.generate --full`), UMA relaxation, and both figures, for Ro4 and Ro5. RDKit's
-geometries depend only on the SMILES, so a run reuses the published RDKit relaxations.
+the same SMILES and writes everything under `runs/<name>/`, so a run can never overwrite the
+artifacts of record. `runs/zmat-drugs-large/run.sh` is the procedure that produced them:
+generation, UMA relaxation and both figures, for Ro4 and Ro5. Its outputs were then moved to the
+top-level `results/`, `cache/` and `figures/`. RDKit's geometries depend only on the SMILES, so a
+run reuses the existing RDKit relaxations.
 
 ## Caveats a reader will otherwise find on their own
 

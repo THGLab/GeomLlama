@@ -34,13 +34,15 @@ TAG = DATASET.split('_')[-1]          # 'ro4' | 'ro5' -- appears in the cache fi
 # Cached generations + the notebook's original xTB results (read-only inputs).
 RESULTS_DIR = f'{REPO}/results/{DATASET}'
 
-# A "run" re-generates the geometries of the SAME published SMILES with a different model
-# checkpoint. Everything a run writes (generations, caches, figures) goes under
-# runs/<run>/, so it can never overwrite or be mistaken for the published artifacts.
+# A "run" re-generates the geometries of the SAME SMILES, possibly with another checkpoint.
+# Everything a run writes (generations, caches, figures) goes under runs/<run>/, so it can
+# never overwrite or be mistaken for the artifacts of record in results/ and cache/.
 #   SYNTH_RUN=zmat-drugs-large python -m synth.generate --full
-# Unset (the default) is the published pipeline.
+# Unset (the default) reads the artifacts of record. Those were produced by the
+# zmat-drugs-large run and then moved to the top level.
+DEFAULT_MODEL = 'THGLab/Llama-3.1-8B-GeomLlama-zmat-Drugs-Large'
 RUNS = {
-    'zmat-drugs-large': 'THGLab/Llama-3.1-8B-GeomLlama-zmat-Drugs-Large',
+    'zmat-drugs-large': DEFAULT_MODEL,
 }
 RUN = os.environ.get('SYNTH_RUN') or None
 if RUN and RUN not in RUNS:
@@ -68,14 +70,12 @@ METHODS = [
     #  'format': 'template_fh', 'mode': 'free', 'color': '#1B9E77',
     #  'cache': f'{RESULTS_DIR}/template_fh_8b_4e_{TAG}_free_T1.json'},
     {'name': 'z-matrix',
-     # The published GEOM hybrid ori_fh model. Override with a local path
-     # (e.g. a freshly merged models/8b_hybrid/4e_fh/outputs/merged) if you
-     # retrain; any vLLM-loadable path or HF id works.
-     'path': RUNS[RUN] if RUN else os.environ.get('GEOMLLAMA_MODEL',
-                                                  'THGLab/Llama-3.1-8B-GeomLlama-zmatrix'),
+     # The GEOM-Drugs-Large ori_fh model (the first arXiv version used the GEOM hybrid
+     # THGLab/Llama-3.1-8B-GeomLlama-zmatrix). Override with any vLLM-loadable path or
+     # HF id.
+     'path': RUNS[RUN] if RUN else os.environ.get('GEOMLLAMA_MODEL', DEFAULT_MODEL),
      'format': 'ori_fh', 'mode': 'free', 'color': '#4682B4',
-     'cache': (f'{OUT_ROOT}/results/{DATASET}/generations_z-matrix.json' if RUN
-               else f'{RESULTS_DIR}/ori_fh_8b_4e_{TAG}_free_T1.json')},
+     'cache': f'{OUT_ROOT}/results/{DATASET}/generations_z-matrix.json'},
 ]
 
 # RDKit ETKDGv3 is the reference baseline. Set to False to plot the model alone.
@@ -201,11 +201,12 @@ UMA_INFERENCE = 'high-precision'
 UMA_WORKERS = int(os.environ.get('SYNTH_UMA_WORKERS', 4))   # model copies sharing one GPU
 
 # --- which optimizer the figures are built from --------------------------------------
-# 'xtb' is the published pipeline and the default; nothing about it changes.
-# 'uma' reads cache/<dataset>/uma_<name>.pkl (python -m synth.uma_stage) and writes its
-# figures to figures/<dataset>_uma/, so the two can never overwrite each other.
-#   SYNTH_OPTIMIZER=uma python -m synth.plots
-OPTIMIZER = os.environ.get('SYNTH_OPTIMIZER', 'xtb').lower()
+# 'uma' (the default) reads cache/<dataset>/uma_<name>.pkl (python -m synth.uma_stage) and
+# writes its figures to figures/<dataset>_uma/.
+# 'xtb' is the first arXiv version's pipeline. Its z-matrix cache is not shipped any more;
+# python -m synth.xtb_stage rebuilds one from the current generations.
+#   SYNTH_OPTIMIZER=xtb python -m synth.plots
+OPTIMIZER = os.environ.get('SYNTH_OPTIMIZER', 'uma').lower()
 OPTIMIZER_LABELS = {'xtb': 'xTB', 'uma': 'UMA'}
 if OPTIMIZER not in OPTIMIZER_LABELS:
     raise ValueError(f'SYNTH_OPTIMIZER must be one of {sorted(OPTIMIZER_LABELS)}')
