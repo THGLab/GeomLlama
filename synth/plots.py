@@ -107,6 +107,20 @@ def best_rmsd(smiles, a, b):
     return float(AllChem.GetBestRMS(ma, mb))
 
 
+def kabsch_rmsd(a, b):
+    """All-atom RMSD after optimal rigid-body alignment; row i of a and b is the same atom.
+
+    Used for every optimizer but xTB. best_rmsd's symmetry search assumes the coordinates
+    are in RDKit's atom order, which the generated Z-matrix structures are not.
+    """
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    a, b = a - a.mean(axis=0), b - b.mean(axis=0)
+    u, s, vt = np.linalg.svd(a.T @ b)
+    if np.linalg.det(u @ vt) < 0:   # forbid a mirror image
+        s[-1] = -s[-1]
+    return float(np.sqrt(max(((a ** 2).sum() + (b ** 2).sum() - 2 * s.sum()) / len(a), 0.0)))
+
+
 def stats_frame(entries, name):
     """Per-molecule metrics + the validity counters that drive the overflow bars."""
     rows = []
@@ -119,7 +133,9 @@ def stats_frame(entries, name):
                f'{OPT}_ok': bool(x.get('ok'))}
         if x.get('ok'):
             row.update(
-                rmsd=best_rmsd(e['smiles'], x['positions_init'], x['positions_final']),
+                rmsd=(best_rmsd(e['smiles'], x['positions_init'], x['positions_final'])
+                      if OPT == 'xtb' else
+                      kabsch_rmsd(x['positions_init'], x['positions_final'])),
                 energy_init=x['energy_init'], energy_final=x['energy_final'],
                 energy_drop=x['energy_drop'], converged=x['converged'], n_iter=x['n_iter'])
         rows.append(row)
@@ -147,8 +163,12 @@ def stats_frame(entries, name):
 
     os.makedirs(config.FIG_DIR, exist_ok=True)
     df.to_csv(f'{config.FIG_DIR}/metrics_{name}.csv', index=False)
-    return {'valid': valid, 'total': len(df),
-            'invalid': len(df) - len(valid) - (mismatch if OPT != 'xtb' else 0),
+    # syntax  = the output did not translate into a molecule (non-xTB figures only)
+    # invalid = for xTB, every structure it did not relax; otherwise only the well-formed,
+    #           atom-matched structures the optimizer itself failed on
+    syntax = sum(1 for e in entries if not e.get('parse_ok') or e.get('coords') is None)
+    invalid = len(df) - len(valid) - (mismatch + syntax if OPT != 'xtb' else 0)
+    return {'valid': valid, 'total': len(df), 'syntax': syntax, 'invalid': invalid,
             'mismatch': mismatch}
 
 
@@ -167,6 +187,10 @@ def shared_log_bins(series, n_bins=30, pad=0.05):
 PANEL_LABEL_FS = 17
 PANEL_TICK_FS = 15
 PANEL_LEGEND_FS = 15
+
+
+# Legend names. The published xTB figure keeps the raw method names.
+DISPLAY = {} if OPT == 'xtb' else {'z-matrix': 'GeomLlama', 'rdkit': 'RDKit'}
 
 
 def _hist_panel(ax, stats, names, column, xlabel, n_bins=30, legend=False):
@@ -188,7 +212,7 @@ def _hist_panel(ax, stats, names, column, xlabel, n_bins=30, legend=False):
         med = float(np.median(vals))
         ax.hist(vals, bins=bins, weights=np.ones(len(vals)) / tot,
                 histtype='stepfilled', alpha=0.40, color=c, edgecolor=c, linewidth=1.6,
-                label=f'{n}  (median={med:.3g})')
+                label=f'{DISPLAY.get(n, n)}  (median={med:.3g})')
         ax.axvline(med, color=c, linestyle='--', linewidth=1.4, alpha=0.9)
 
     ax.set_xscale('log')
@@ -224,11 +248,14 @@ def plot_combined(stats, fname='combined_panel'):
     (ax_rmsd, ax_fail), (ax_edrop, ax_corr) = axes
 
     # --- top-right: failure modes ------------------------------------------------
-    cats = [(f'no\n{OPT_LABEL}', 'invalid'), ('atom\nmismatch', 'mismatch')]
-    # Drop the "no <optimizer>" column when the optimizer processed every structure of
-    # every method (true for UMA; never true for the published xTB runs).
-    if not any(stats[n]['invalid'] for n in names):
-        cats = cats[1:]
+    if OPT == 'xtb':
+        cats = [(f'no\n{OPT_LABEL}', 'invalid'), ('atom\nmismatch', 'mismatch')]
+    else:
+        cats = [('Invalid\nSyntax', 'syntax'), (f'No\n{OPT_LABEL}', 'invalid'),
+                ('Atom\nMismatch', 'mismatch')]
+    # A failure mode no method shows gets no column (UMA has relaxed every structure it
+    # was given so far); atom mismatch is always drawn.
+    cats = [c for c in cats if c[1] == 'mismatch' or any(stats[n][c[1]] for n in names)]
     nb = len(names)
     bw = 0.8 / max(nb, 1)
     for ci, (_, key) in enumerate(cats):
@@ -263,7 +290,8 @@ def plot_combined(stats, fname='combined_panel'):
         v = stats[n]['valid']
         d = v[(v['rmsd'] > 0) & (v['energy_drop'] > 0)]
         x, y = d['rmsd'].to_numpy(), d['energy_drop'].to_numpy()
-        ax_corr.scatter(x, y, s=16, alpha=0.45, edgecolor='none', color=colors[n], label=n)
+        ax_corr.scatter(x, y, s=16, alpha=0.45, edgecolor='none', color=colors[n],
+                        label=DISPLAY.get(n, n))
     ax_corr.set_xscale('log')
     ax_corr.set_yscale('log')
     ax_corr.set_xlabel('RMSD pre -> post opt (A)', fontsize=PANEL_LABEL_FS)
@@ -298,7 +326,8 @@ def write_provenance(sources, stats):
                 'level': config.XTB_LEVEL, 'clash_threshold': config.CLASH_THRESHOLD},
         'rdkit_seed': config.RDKIT_SEED,
         'n_conformers_per_smiles': config.N_CONFORMERS_PER_SMILES,
-        'results': {n: {'total': s['total'], 'no_xtb': s['invalid'],
+        'results': {n: {'total': s['total'], 'invalid_syntax': s['syntax'],
+                        'no_xtb': s['invalid'],
                         'atom_mismatch': s['mismatch'],
                         'median_rmsd': (round(float(s['valid']['rmsd'].median()), 4)
                                         if len(s['valid']) else None),
@@ -313,6 +342,9 @@ def write_provenance(sources, stats):
         del prov['xtb']
         prov['results'] = {n: {(f'no_{OPT}' if k == 'no_xtb' else k): v for k, v in r.items()}
                            for n, r in prov['results'].items()}
+    else:
+        for r in prov['results'].values():   # xTB's no_xtb already includes these
+            del r['invalid_syntax']
         if OPT == 'uma':
             prov['uma'] = {'model': config.UMA_MODEL, 'task': config.UMA_TASK,
                            'inference_settings': config.UMA_INFERENCE,
@@ -356,6 +388,7 @@ def main():
         st = stats[name]
         tot = max(st['total'], 1)
         print(f'  {name:20s} valid={len(st["valid"])}/{st["total"]}  '
+              f'invalid-syntax={st["syntax"]}  '
               f'no-{OPT_LABEL}={st["invalid"]} ({100 * st["invalid"] / tot:.0f}%)  '
               f'atom-mismatch={st["mismatch"]} ({100 * st["mismatch"] / tot:.0f}%)')
 

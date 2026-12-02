@@ -109,6 +109,10 @@ Differences from the xTB stage, all deliberate:
   appear only in the atom-mismatch bar. The published xTB figure *does* score them (76 of the 84
   Ro4 mismatches are in its histograms); that is unchanged.
 - **Convergence** is a max-force threshold (0.05 eV/A) under ASE LBFGS, capped at 250 steps.
+- **RMSD** is a plain all-atom Kabsch RMSD. The xTB figure's symmetry-aware RMSD assumes RDKit's
+  atom order, which the generated Z-matrix structures do not have; the medians agree to 4 decimals.
+- **Failure columns.** "Invalid Syntax" (the output did not parse into a molecule), "No UMA" (UMA
+  failed on a well-formed structure; never seen so far) and "Atom Mismatch" are counted separately.
 
 On the published molecules (best-of-10 selection, mismatches excluded):
 
@@ -120,7 +124,8 @@ On the published molecules (best-of-10 selection, mismatches excluded):
 | rdkit median energy drop | 0.0628 Ha | 0.0810 Ha |
 
 `synth.complexity_plot` bins the molecules by heavy-atom count, ring count and Bertz complexity
-and plots mean RMSD (+- standard error) and the wrong-atom-count fraction per bin.
+and plots mean RMSD (+- standard error) and the wrong-atom-count fraction per bin. Heavy atoms and
+Bertz complexity are binned into quintiles of the dataset (equal values share a bin).
 
 ### Runs: the same SMILES with another checkpoint
 

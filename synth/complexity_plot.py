@@ -5,7 +5,7 @@
     SYNTH_DATASET=1k_smiles_ro5 python -m synth.complexity_plot
 
 Three panels, one per descriptor of the target SMILES: heavy-atom count, ring count and
-Bertz complexity. In each bin of the descriptor:
+Bertz complexity (heavy atoms and Bertz in quintiles of the dataset). In each bin:
   bars   (left axis)  fraction of molecules generated with the wrong atom count
   points (right axis) mean RMSD between the generated and the UMA-relaxed geometry, with
                       its standard error, over the molecules UMA relaxed (right atoms only)
@@ -27,23 +27,18 @@ from rdkit import Chem  # noqa: E402
 from rdkit.Chem import GraphDescriptors, rdMolDescriptors  # noqa: E402
 
 from . import chem, config  # noqa: E402
-from .plots import best_rmsd  # noqa: E402
+from .plots import kabsch_rmsd  # noqa: E402
 
-# (column, axis label, bin edges). Bins are [lo, hi); the first and last are open-ended so
-# the sparse tails do not get bins of their own. Ro5 molecules are larger than Ro4 ones, so
-# each dataset has its own edges.
-if config.DATASET == '1k_smiles_ro5':
-    DESCRIPTORS = [
-        ('heavy_atoms', 'Heavy atoms', [20, 24, 26, 28, 30, 32, 34]),
-        ('rings', 'Rings', [2, 3, 4, 5, 6]),
-        ('bertz', 'Bertz complexity', [600, 800, 900, 1000, 1100, 1200, 1300]),
-    ]
-else:
-    DESCRIPTORS = [
-        ('heavy_atoms', 'Heavy atoms', [15, 18, 20, 22, 24, 26, 28]),
-        ('rings', 'Rings', [2, 3, 4, 5]),
-        ('bertz', 'Bertz complexity', [400, 500, 600, 700, 800, 900]),
-    ]
+# (column, axis label, bin edges). Heavy atoms and Bertz complexity are cut into quintiles of
+# the dataset (edges None), labelled by percentile; molecules with equal values always share
+# a bin, so the bins are only approximately equal in size. Ring counts take a few integer
+# values, so they get fixed bins [lo, hi) with open-ended first and last ones.
+QUANTILES = [0, 20, 40, 60, 80, 100]
+DESCRIPTORS = [
+    ('heavy_atoms', 'Heavy atoms (percentile)', None),
+    ('rings', 'Rings', [2, 3, 4, 5, 6] if config.DATASET == '1k_smiles_ro5' else [2, 3, 4, 5]),
+    ('bertz', 'Bertz complexity (percentile)', None),
+]
 LABEL_FS, TICK_FS = 15, 12
 
 
@@ -58,31 +53,26 @@ def per_molecule(entries):
             'rings': rdMolDescriptors.CalcNumRings(mol),
             'bertz': GraphDescriptors.BertzCT(mol),
             'wrong_atoms': not chem.matching_num_atoms(e)[0],
-            'rmsd': (best_rmsd(e['smiles'], uma['positions_init'], uma['positions_final'])
+            'rmsd': (kabsch_rmsd(uma['positions_init'], uma['positions_final'])
                      if uma.get('ok') else np.nan),
         })
     return pd.DataFrame(rows)
 
 
 def binned(df, col, edges):
-    """One row per bin: label, n, fraction with wrong atoms, mean RMSD and its std. error."""
-    integer = (df[col] % 1 == 0).all()
+    """One row per bin: label, value range, n, wrong-atom fraction, mean RMSD and its s.e."""
+    if edges is None:
+        edges = np.percentile(df[col], QUANTILES[1:-1])
+        labels = [f'{a}–{b}' for a, b in zip(QUANTILES, QUANTILES[1:])]
+    else:
+        labels = ([f'≤{edges[0] - 1}'] + [str(e) for e in edges[:-1]] + [f'≥{edges[-1]}'])
     idx = np.digitize(df[col], edges)
     rows = []
-    for i in range(len(edges) + 1):
-        if i == 0:
-            label = f'<{edges[0]}' if not integer else f'≤{edges[0] - 1}'
-        elif i == len(edges):
-            label = f'≥{edges[-1]}'
-        elif integer and edges[i] - edges[i - 1] == 1:
-            label = f'{edges[i - 1]}'
-        elif integer:
-            label = f'{edges[i - 1]}–{edges[i] - 1}'
-        else:
-            label = f'{edges[i - 1]}–{edges[i]}'
+    for i, label in enumerate(labels):
         sub = df[idx == i]
         rmsd = sub['rmsd'].dropna()
-        rows.append({'descriptor': col, 'bin': label, 'n': len(sub),
+        rows.append({'descriptor': col, 'bin': label,
+                     'range': f'{sub[col].min():g}–{sub[col].max():g}', 'n': len(sub),
                      'frac_wrong_atoms': sub['wrong_atoms'].mean(),
                      'n_rmsd': len(rmsd), 'rmsd_mean': rmsd.mean(),
                      'rmsd_sem': rmsd.std(ddof=1) / np.sqrt(len(rmsd))})
@@ -132,6 +122,7 @@ LABELS = {'z-matrix': 'GeomLlama', 'rdkit': 'RDKit'}
 def plot_combined(tables, out):
     """2 x 3: RMSD of every method (top), wrong-atom fraction of the LLM methods (bottom)."""
     colors = config.method_colors()
+    label_fs, tick_fs = LABEL_FS + 2, TICK_FS + 2
     llm = [m['name'] for m in config.METHODS]   # RDKit never gets the atoms wrong
     plt.rcParams.update({'axes.spines.top': False, 'axes.spines.right': False,
                          'font.size': 10})
@@ -156,21 +147,20 @@ def plot_combined(tables, out):
                     label=LABELS.get(name, name))
         for xi, n in zip(x, first['n']):   # bin sizes, so thin bins are not over-read
             bot.annotate(f'n={n}', (xi, 0), xytext=(0, 3), textcoords='offset points',
-                         ha='center', va='bottom', fontsize=9, color='#222222')
+                         ha='center', va='bottom', fontsize=11, color='#222222')
         bot.set_xticks(x)
         bot.set_xticklabels(first['bin'], rotation=30, ha='right', rotation_mode='anchor')
-        bot.set_xlabel(xlabel, fontsize=LABEL_FS)
+        bot.set_xlabel(xlabel, fontsize=label_fs)
         for ax in (top, bot):
-            ax.tick_params(labelsize=TICK_FS)
+            ax.tick_params(labelsize=tick_fs)
             ax.grid(axis='y', alpha=0.25, linewidth=0.6)
             ax.grid(axis='x', visible=False)
 
     every = pd.concat(t for ts in tables.values() for t in ts)
     axes[0, 0].set_ylim(0, 1.1 * (every['rmsd_mean'] + every['rmsd_sem']).max())
-    axes[0, 0].set_ylabel('Mean RMSD to UMA-relaxed (Å) ± s.e.', fontsize=LABEL_FS - 1)
-    axes[1, 0].set_ylabel(f'Fraction with wrong atom count\n({", ".join(LABELS.get(n, n) for n in llm)})',
-                          fontsize=LABEL_FS - 1)
-    axes[0, 0].legend(frameon=False, fontsize=TICK_FS + 1, loc='upper left')
+    axes[0, 0].set_ylabel('Mean RMSD to UMA-relaxed (Å)', fontsize=label_fs - 1)
+    axes[1, 0].set_ylabel('Fraction with wrong atom count', fontsize=label_fs - 1)
+    axes[0, 0].legend(frameon=False, fontsize=tick_fs + 1, loc='upper left')
     fig.savefig(out, dpi=150, bbox_inches='tight')
     plt.close(fig)
 
